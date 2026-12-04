@@ -1085,3 +1085,227 @@ func TestCopyMatchSelector_PreservesRefs(t *testing.T) {
 		t.Error("modifying copied Refs affected original refs slice")
 	}
 }
+
+func TestEdgeNonBindingAndWalletEnforceDenySelectors(t *testing.T) {
+	svcA := newTestComponent("svc-a", "Service")
+	svcA.ModelReference.Registrant.Kind = "github"
+	svcA.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{"name": "shared-app"},
+	}
+
+	svcB := newTestComponent("svc-b", "Service")
+	svcB.ModelReference.Registrant.Kind = "github"
+	svcB.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{"name": "shared-app"},
+	}
+
+	deployC := newTestComponent("deploy-c", "Deployment")
+	deployC.ModelReference.Registrant.Kind = "github"
+	deployC.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{"name": "shared-app"},
+	}
+
+	kindSvc := "Service"
+	kindDeploy := "Deployment"
+	mutatorRef := [][]string{{"configuration", "metadata", "name"}}
+	mutatedRef := [][]string{{"configuration", "metadata", "name"}}
+	k8sGitHubModel := &modelv1beta1.ModelReference{
+		Name:       "kubernetes",
+		Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+	}
+
+	makeRelDef := func(kind, relType, subType string) *relationship.RelationshipDefinition {
+		return &relationship.RelationshipDefinition{
+			ID:               uuid.Must(uuid.NewV4()),
+			Kind:             relationship.RelationshipDefinitionKind(kind),
+			RelationshipType: relType,
+			SubType:          subType,
+			Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+			Selectors: &relationship.SelectorSet{
+				{
+					Allow: relationship.Selector{
+						From: []relationship.SelectorItem{
+							{
+								Kind:  &kindSvc,
+								Model: k8sGitHubModel,
+								RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+									MutatorRef: &mutatorRef,
+								},
+							},
+							{
+								Kind:  &kindDeploy,
+								Model: k8sGitHubModel,
+								RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+									MutatorRef: &mutatorRef,
+								},
+							},
+						},
+						To: []relationship.SelectorItem{
+							{
+								Kind:  &kindSvc,
+								Model: k8sGitHubModel,
+								RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+									MutatedRef: &mutatedRef,
+								},
+							},
+						},
+					},
+					Deny: &relationship.Selector{
+						From: []relationship.SelectorItem{
+							{Kind: &kindSvc, Model: k8sGitHubModel},
+						},
+						To: []relationship.SelectorItem{
+							{Kind: &kindSvc, Model: k8sGitHubModel},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	design := &pattern.PatternFile{
+		Components: []*component.ComponentDefinition{svcA, svcB, deployC},
+	}
+
+	policies := []struct {
+		name   string
+		policy RelationshipPolicy
+		relDef *relationship.RelationshipDefinition
+	}{
+		{
+			name:   "EdgeNonBindingPolicy",
+			policy: &EdgeNonBindingPolicy{},
+			relDef: makeRelDef("edge", "non-binding", "network"),
+		},
+		{
+			name:   "HierarchicalWalletPolicy",
+			policy: &HierarchicalWalletPolicy{},
+			relDef: makeRelDef("hierarchical", "parent", "wallet"),
+		},
+	}
+
+	for _, tc := range policies {
+		t.Run(tc.name, func(t *testing.T) {
+			identified := tc.policy.IdentifyRelationship(tc.relDef, design)
+			if len(identified) != 2 {
+				t.Fatalf("expected 2 identified relationships (Deployment->svcA, Deployment->svcB) with Service->Service denied, got %d", len(identified))
+			}
+			for _, rel := range identified {
+				fID := fromComponentID(rel)
+				tID := toComponentID(rel)
+				if fID != deployC.ID.String() {
+					t.Errorf("expected only Deployment (%s) as from component when Service->Service is denied, got %s -> %s", deployC.ID, fID, tID)
+				}
+			}
+		})
+	}
+}
+
+func TestHierarchicalParentChild_MultiSelectorSetDenyScopedPerItem(t *testing.T) {
+	podA := newTestComponent("pod-a", "Pod")
+	podA.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{"namespace": "team-a"},
+	}
+	podB := newTestComponent("pod-b", "Pod")
+	podB.Configuration = map[string]interface{}{
+		"metadata": map[string]interface{}{"namespace": "team-a"},
+	}
+
+	kindPod := "Pod"
+	kindCfg := "ConfigMap"
+	mutatorRef := [][]string{{"configuration", "metadata", "namespace"}}
+	mutatedRef := [][]string{{"configuration", "metadata", "namespace"}}
+	k8sModel := &modelv1beta1.ModelReference{Name: "kubernetes"}
+
+	relDef := &relationship.RelationshipDefinition{
+		ID:               uuid.Must(uuid.NewV4()),
+		Kind:             relationship.RelationshipDefinitionKind("hierarchical"),
+		RelationshipType: "parent",
+		SubType:          "inventory",
+		Model:            modelv1beta1.ModelReference{Name: "kubernetes"},
+		Selectors: &relationship.SelectorSet{
+			// SelectorSet[0] matches Pod->Pod in allow, but denies Pod->Pod.
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{
+							Kind:  &kindPod,
+							Model: k8sModel,
+							RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+								MutatorRef: &mutatorRef,
+							},
+						},
+					},
+					To: []relationship.SelectorItem{
+						{
+							Kind:  &kindPod,
+							Model: k8sModel,
+							RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+								MutatedRef: &mutatedRef,
+							},
+						},
+					},
+				},
+				Deny: &relationship.Selector{
+					From: []relationship.SelectorItem{{Kind: &kindPod, Model: k8sModel}},
+					To:   []relationship.SelectorItem{{Kind: &kindPod, Model: k8sModel}},
+				},
+			},
+			// SelectorSet[1] matches Pod->Pod in allow, with deny targeting only ConfigMap->ConfigMap.
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{
+						{
+							Kind:  &kindPod,
+							Model: k8sModel,
+							RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+								MutatorRef: &mutatorRef,
+							},
+						},
+					},
+					To: []relationship.SelectorItem{
+						{
+							Kind:  &kindPod,
+							Model: k8sModel,
+							RelationshipDefinitionSelectorsPatch: &relationship.RelationshipDefinitionSelectorsPatch{
+								MutatedRef: &mutatedRef,
+							},
+						},
+					},
+				},
+				Deny: &relationship.Selector{
+					From: []relationship.SelectorItem{{Kind: &kindCfg, Model: k8sModel}},
+					To:   []relationship.SelectorItem{{Kind: &kindCfg, Model: k8sModel}},
+				},
+			},
+		},
+	}
+
+	design := &pattern.PatternFile{
+		Components: []*component.ComponentDefinition{podA, podB},
+	}
+
+	p := &HierarchicalParentChildPolicy{}
+	identified := p.IdentifyRelationship(relDef, design)
+	if len(identified) != 2 {
+		t.Fatalf("expected 2 approved relationships from selectorSet[1] (not blocked by selectorSet[0].deny), got %d", len(identified))
+	}
+	for _, rel := range identified {
+		if getRelStatus(rel) != StatusApproved {
+			t.Errorf("expected status %q, got %q", StatusApproved, getRelStatus(rel))
+		}
+	}
+
+	feasible := feasibleRelationshipSelectorBetween(podA, podB, relDef)
+	if feasible != &(*relDef.Selectors)[1] {
+		t.Fatalf("expected feasibleRelationshipSelectorBetween to return selectorSet[1], got %v", feasible)
+	}
+
+	// Removing selectorSet[1] leaves only selectorSet[0] which denies Pod->Pod.
+	singleDenied := *relDef
+	onlyDenied := relationship.SelectorSet{(*relDef.Selectors)[0]}
+	singleDenied.Selectors = &onlyDenied
+	if got := p.IdentifyRelationship(&singleDenied, design); len(got) != 0 {
+		t.Fatalf("expected 0 relationships when only matching selectorSet denies the pair, got %d", len(got))
+	}
+}

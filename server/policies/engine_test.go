@@ -688,3 +688,110 @@ func TestMatchLabelsPolicyIdentificationIsDeterministic(t *testing.T) {
 		}
 	}
 }
+
+func TestIsRelationshipDenied_ExactKindAndRegistrantMatching(t *testing.T) {
+	pod := &component.ComponentDefinition{
+		Component: component.Component{Kind: "Pod"},
+		ModelReference: modelv1beta1.ModelReference{
+			Name:       "kubernetes",
+			Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+		},
+	}
+	podTemplate := &component.ComponentDefinition{
+		Component: component.Component{Kind: "PodTemplate"},
+		ModelReference: modelv1beta1.ModelReference{
+			Name:       "kubernetes",
+			Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+		},
+	}
+	podArtifactHub := &component.ComponentDefinition{
+		Component: component.Component{Kind: "Pod"},
+		ModelReference: modelv1beta1.ModelReference{
+			Name:       "kubernetes",
+			Registrant: modelv1beta1.RegistrantReference{Kind: "artifacthub"},
+		},
+	}
+	podNoRegistrant := &component.ComponentDefinition{
+		Component:      component.Component{Kind: "Pod"},
+		ModelReference: modelv1beta1.ModelReference{Name: "kubernetes"},
+	}
+
+	denyPodGitHub := &relationship.Selector{
+		From: []relationship.SelectorItem{
+			{
+				Kind: strPtr("Pod"),
+				Model: &modelv1beta1.ModelReference{
+					Name:       "kubernetes",
+					Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+				},
+			},
+		},
+		To: []relationship.SelectorItem{
+			{
+				Kind: strPtr("Pod"),
+				Model: &modelv1beta1.ModelReference{
+					Name:       "kubernetes",
+					Registrant: modelv1beta1.RegistrantReference{Kind: "github"},
+				},
+			},
+		},
+	}
+
+	if !isRelationshipDenied(pod, pod, denyPodGitHub) {
+		t.Error("expected Pod(github) -> Pod(github) to be denied")
+	}
+	if isRelationshipDenied(pod, podTemplate, denyPodGitHub) {
+		t.Error("expected Pod deny selector not to match PodTemplate via substring regex")
+	}
+	if isRelationshipDenied(podTemplate, pod, denyPodGitHub) {
+		t.Error("expected Pod deny selector not to match PodTemplate from-component via substring regex")
+	}
+	if isRelationshipDenied(pod, podArtifactHub, denyPodGitHub) {
+		t.Error("expected github registrant deny selector not to deny artifacthub component")
+	}
+	if isRelationshipDenied(pod, podNoRegistrant, denyPodGitHub) {
+		t.Error("expected github registrant deny selector not to deny component with empty registrant")
+	}
+
+	denyWildcardKindAndRegistrant := &relationship.Selector{
+		From: []relationship.SelectorItem{
+			{
+				Kind: strPtr("*"),
+				Model: &modelv1beta1.ModelReference{
+					Name:       "kubernetes",
+					Registrant: modelv1beta1.RegistrantReference{Kind: "*"},
+				},
+			},
+		},
+		To: []relationship.SelectorItem{
+			{
+				Kind: strPtr("*"),
+				Model: &modelv1beta1.ModelReference{
+					Name:       "kubernetes",
+					Registrant: modelv1beta1.RegistrantReference{Kind: "*"},
+				},
+			},
+		},
+	}
+	if !isRelationshipDenied(podTemplate, podArtifactHub, denyWildcardKindAndRegistrant) {
+		t.Error("expected wildcard kind and registrant deny selector to deny matching model")
+	}
+
+	relWithDenyPod := &relationship.RelationshipDefinition{
+		Selectors: &relationship.SelectorSet{
+			{
+				Allow: relationship.Selector{
+					From: []relationship.SelectorItem{{Kind: strPtr("*"), Model: &modelv1beta1.ModelReference{Name: "kubernetes"}}},
+					To:   []relationship.SelectorItem{{Kind: strPtr("*"), Model: &modelv1beta1.ModelReference{Name: "kubernetes"}}},
+				},
+				Deny: denyPodGitHub,
+			},
+		},
+	}
+	if feasibleRelationshipSelectorBetween(pod, podTemplate, relWithDenyPod) == nil {
+		t.Error("expected feasibleRelationshipSelectorBetween not to treat Pod deny as blocking PodTemplate")
+	}
+	if feasibleRelationshipSelectorBetween(pod, pod, relWithDenyPod) != nil {
+		t.Error("expected feasibleRelationshipSelectorBetween to block Pod(github) -> Pod(github)")
+	}
+}

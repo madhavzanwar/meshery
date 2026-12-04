@@ -647,6 +647,18 @@ func matchComponentPairs(
 	relDef *relationship.RelationshipDefinition,
 	design *pattern.PatternFile,
 ) []*relationship.RelationshipDefinition {
+	return matchComponentPairsWithDeny(fromSel, toSel, nil, comps, relDef, design)
+}
+
+// matchComponentPairsWithDeny finds all matching component pairs for a given from/to selector pair,
+// skipping pairs matched by the selector set's deny clause.
+func matchComponentPairsWithDeny(
+	fromSel, toSel relationship.SelectorItem,
+	deny *relationship.Selector,
+	comps []*component.ComponentDefinition,
+	relDef *relationship.RelationshipDefinition,
+	design *pattern.PatternFile,
+) []*relationship.RelationshipDefinition {
 	var results []*relationship.RelationshipDefinition
 
 	for _, compFrom := range comps {
@@ -658,6 +670,9 @@ func matchComponentPairs(
 				continue
 			}
 			if !isRelationshipFeasible(toSel, compTo) {
+				continue
+			}
+			if deny != nil && isRelationshipDenied(compFrom, compTo, deny) {
 				continue
 			}
 			if !matchingMutators(compFrom, compTo, fromSel, toSel, design) {
@@ -683,7 +698,7 @@ func identifyRelationshipsBasedOnMatchingMutatorAndMutatedFields(
 	for _, ss := range *relDef.Selectors {
 		for _, fromSel := range ss.Allow.From {
 			for _, toSel := range ss.Allow.To {
-				matches := matchComponentPairs(fromSel, toSel, design.Components, relDef, design)
+				matches := matchComponentPairsWithDeny(fromSel, toSel, ss.Deny, design.Components, relDef, design)
 				identified = append(identified, matches...)
 			}
 		}

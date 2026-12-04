@@ -60,10 +60,8 @@ func feasibleRelationshipSelectorBetween(fromComp, toComp *component.ComponentDe
 		ss := &(*rel.Selectors)[i]
 
 		// Check deny selectors first.
-		if ss.Deny != nil {
-			if isSelectorFeasibleBetween(toComp, fromComp, ss.Deny.To, ss.Deny.From) {
-				continue
-			}
+		if ss.Deny != nil && isRelationshipDenied(fromComp, toComp, ss.Deny) {
+			continue
 		}
 
 		if isSelectorFeasibleBetween(toComp, fromComp, ss.Allow.To, ss.Allow.From) {
@@ -112,7 +110,11 @@ func anySelectorMatches(comp *component.ComponentDefinition, sel relationship.Se
 }
 
 func selectorAndComponentKindMatches(sel relationship.SelectorItem, comp *component.ComponentDefinition) bool {
-	return matchName(comp.Component.Kind, selectorItemKind(sel))
+	selKind := selectorItemKind(sel)
+	if selKind == "" {
+		return false
+	}
+	return selKind == "*" || comp.Component.Kind == selKind
 }
 
 func selectorAndComponentModelMatches(sel relationship.SelectorItem, comp *component.ComponentDefinition) bool {
@@ -121,8 +123,18 @@ func selectorAndComponentModelMatches(sel relationship.SelectorItem, comp *compo
 	}
 	sName := sel.Model.Name
 	cName := comp.ModelReference.Name
-	if sName != "*" && sName != cName {
+	if sName != "" && sName != "*" && sName != cName {
 		if !matchName(cName, sName) {
+			return false
+		}
+	}
+	sRegistrantKind := sel.Model.Registrant.Kind
+	if sRegistrantKind != "" && sRegistrantKind != "*" {
+		cRegistrantKind := comp.ModelReference.Registrant.Kind
+		if cRegistrantKind == "" && comp.Model != nil {
+			cRegistrantKind = comp.Model.Registrant.Kind
+		}
+		if cRegistrantKind != sRegistrantKind {
 			return false
 		}
 	}
