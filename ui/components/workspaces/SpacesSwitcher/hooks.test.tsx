@@ -175,14 +175,22 @@ describe('visibility update helpers', () => {
 });
 
 describe('getDefaultFilterType', () => {
-  it('returns VIEW when in operator mode', () => {
+  it('returns VIEW when in operator mode and view permission is allowed (default)', () => {
     isInOperatorMode.mockReturnValue(true);
     expect(getDefaultFilterType()).toBe('view');
+    expect(getDefaultFilterType(true)).toBe('view');
   });
 
-  it('returns DESIGN otherwise', () => {
+  it('returns DESIGN when in operator mode without view permission', () => {
+    isInOperatorMode.mockReturnValue(true);
+    expect(getDefaultFilterType(false)).toBe('design');
+  });
+
+  it('returns DESIGN when in designer mode regardless of view permission', () => {
     isInOperatorMode.mockReturnValue(false);
     expect(getDefaultFilterType()).toBe('design');
+    expect(getDefaultFilterType(true)).toBe('design');
+    expect(getDefaultFilterType(false)).toBe('design');
   });
 });
 

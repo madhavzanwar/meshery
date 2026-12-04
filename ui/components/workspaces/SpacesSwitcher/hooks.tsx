@@ -146,11 +146,8 @@ export const handleUpdateViewVisibility = async ({ value, updateView, selectedRe
   };
 };
 
-export const getDefaultFilterType = () => {
-  if (isInOperatorMode()) {
-    return RESOURCE_TYPE.VIEW;
-  }
-  return RESOURCE_TYPE.DESIGN;
+export const getDefaultFilterType = (isViewAllowed = true) => {
+  return isInOperatorMode() && isViewAllowed ? RESOURCE_TYPE.VIEW : RESOURCE_TYPE.DESIGN;
 };
 
 export const useGetIconBasedOnMode = ({ mode, designStyles, viewStyles }) => {
